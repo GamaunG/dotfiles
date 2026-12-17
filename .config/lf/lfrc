@@ -539,6 +539,25 @@ cmd globSearchSelect &{{
 	# lf -remote "send $id :set noglobsearch" # breaks search again
 }}
 
+cmd diff ${{
+	set -- $fx
+	if [ $# -eq 0 ]; then
+		echo "No files"
+	elif [ $# -eq 1 ]; then
+		sha256sum -- "$1"
+	elif hashes="$(sha256sum -- "$@")"; then
+		unique="$(printf '%s\n' "$hashes" | cut -d' ' -f1 | sort -u)"
+		if [ "$(printf '%s\n' "$unique" | wc -l)" -eq 1 ]; then
+			echo "Files are identical: $unique"
+		else
+			echo "Files differ:"
+			printf '%s\n' "$hashes"
+		fi
+	fi
+	read -n 1 -s -r -p "Press any key to continue..."
+	echo
+}}
+
 
 
 ## Bindings
@@ -572,6 +591,7 @@ map arlc rename_lowercase
 map arle rename_lowercase_ext
 map arbd rename_by_date
 map arss rename_rm_spaces
+map ad diff
 
 # Archivers
 map aen ExtractToNewDir

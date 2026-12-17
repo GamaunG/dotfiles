@@ -88,15 +88,15 @@
       "enabled": true,
       "w": 4,
       "h": 1,
-      "col": 0,
-      "row": 3
+      "col": 4,
+      "row": 2
     },
     {
       "id": "bluetooth",
       "enabled": true,
       "w": 4,
       "h": 1,
-      "col": 4,
+      "col": 0,
       "row": 4
     },
     {
@@ -104,8 +104,8 @@
       "enabled": true,
       "w": 4,
       "h": 1,
-      "col": 4,
-      "row": 2
+      "col": 0,
+      "row": 3
     },
     {
       "id": "builtin_vpn",
@@ -136,7 +136,7 @@
       "enabled": true,
       "w": 4,
       "h": 1,
-      "col": 0,
+      "col": 4,
       "row": 4
     },
     {
@@ -340,7 +340,7 @@
       "visible": true,
       "popupGapsAuto": true,
       "popupGapsManual": 4,
-      "maximizeDetection": true,
+      "maximizeDetection": false,
       "scrollEnabled": true,
       "scrollXBehavior": "workspace",
       "scrollYBehavior": "focusWindow",

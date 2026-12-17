@@ -1,32 +1,5 @@
 #!/bin/sh
 
-# add ~/.local/bin and folders in it to PATH
-export PATH="$PATH:$(find ~/.local/bin -type d | paste -sd ':' -)"
-
-# Default programs
-export TERMINAL="alacritty"
-if [ -x "$(command -v nvim)" ]; then
-	export EDITOR="nvim"
-	export VISUAL="nvim"
-	export MANPAGER='nvim +Man!'
-	alias vimdiff="nvim -d"
-else
-	export EDITOR="vim"
-	export VISUAL="vim"
-fi
-
-if [ "$SSH_TTY" ] && [ ! -x "$(command -v flatpak)" ] && [ ! -x "/usr/lib/xdg-desktop-portal" ]; then
-	# Use minimal config only on non-graphical installations
-	export NVIM_APPNAME="nvimMinimal"
-fi
-
-#export BROWSER="firefox"
-
-# use desktop native file picker
-export GTK_USE_PORTAL=1
-
-[ "$(command -v qt6ct)" ] && export QT_QPA_PLATFORMTHEME=qt6ct
-
 # ~/ cleanup
 export XDG_STATE_HOME="$HOME/.local/state"
 export XDG_CONFIG_HOME="$HOME/.config"
@@ -65,7 +38,6 @@ export PYTHONSTARTUP="$XDG_CONFIG_HOME/python/pythonrc"
 export RUSTUP_HOME="$XDG_DATA_HOME/rustup"
 export SCREENRC="$XDG_CONFIG_HOME/screen/screenrc"
 export SQLITE_HISTORY="$XDG_DATA_HOME/sqlite_history"
-export SQLITE_HISTORY="$XDG_DATA_HOME/sqlite_history"
 export TEXMFHOME="$XDG_DATA_HOME/texmf"
 export TEXMFVAR="$XDG_CACHE_HOME/texlive/texmf-var"
 export TEXMFCONFIG="$XDG_CONFIG_HOME/texlive/texmf-config"
@@ -77,19 +49,42 @@ export XSERVERRC="$XDG_CONFIG_HOME/x11/xserverrc"
 export ZDOTDIR="$XDG_CONFIG_HOME/zsh"
 export _JAVA_OPTIONS=-Djava.util.prefs.userRoot="$XDG_CONFIG_HOME/java"
 
-[ ! -f "$XDG_CONFIG_HOME/shell/shortcutrc" ] && setsid -f shortcuts >/dev/null 2>&1
+# add ~/.local/bin and folders in it to PATH once
+case ":$PATH:" in
+	*":$HOME/.local/bin:"*) ;;
+	*)
+		[ -d "$HOME/.local/bin" ] && export PATH="$PATH:$(find "$HOME/.local/bin" -type d | paste -sd ':' -)"
+		[ -d "$ANDROID_HOME" ] && export PATH="$PATH:$ANDROID_HOME/tools:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin"
+		[ -d "$GOPATH" ] && export PATH="$PATH:$GOPATH/bin"
+		[ -d "$CARGO_HOME/bin" ] && export PATH="$PATH:$CARGO_HOME/bin"
+		;;
+esac
+
+# Default programs
+export TERMINAL="alacritty"
+if command -v nvim >/dev/null 2>&1; then
+	export EDITOR="nvim"
+	export VISUAL="nvim"
+	export MANPAGER='nvim +Man!'
+else
+	export EDITOR="vim"
+	export VISUAL="vim"
+fi
+
+if [ "$SSH_TTY" ] && ! command -v flatpak >/dev/null 2>&1 && [ ! -x "/usr/lib/xdg-desktop-portal" ]; then
+	# Use minimal config only on non-graphical installations
+	export NVIM_APPNAME="nvimMinimal"
+fi
+
+# use desktop native file picker
+export GTK_USE_PORTAL=1
+
+command -v qt6ct >/dev/null 2>&1 && export QT_QPA_PLATFORMTHEME=qt6ct
 
 export HISTFILE="$XDG_STATE_HOME/shell/history"
 export HISTSIZE=12000
 export HISTFILESIZE=10000
 export SAVEHIST=10000
-mkdir -p "$XDG_STATE_HOME/shell"
+[ -d "$XDG_STATE_HOME/shell" ] || mkdir -p "$XDG_STATE_HOME/shell"
 
-#export QT_QPA_PLATFORMTHEME="gtk2" # Have QT use gtk2 theme.
-#export MOZ_USE_XINPUT2="1" # Mozilla smooth scrolling/touchpads.
-#export AWT_TOOLKIT="MToolkit wmname LG3D" # May have to install wmname
-#export _JAVA_AWT_WM_NONREPARENTING=1 # Fix for Java applications in dwm
-
-[ -d "$ANDROID_HOME" ] && export PATH="$PATH:$ANDROID_HOME/tools:$ANDROID_HOME/tools/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin"
-[ -d "$GOPATH" ] && export PATH="$PATH:$GOPATH/bin"
-[ -d "$XDG_DATA_HOME/cargo/bin/" ] && export PATH="$PATH:$XDG_DATA_HOME/cargo/bin/"
+[ ! -f "$XDG_CONFIG_HOME/shell/shortcutrc" ] && setsid -f shortcuts >/dev/null 2>&1

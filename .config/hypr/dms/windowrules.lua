@@ -84,3 +84,7 @@ hl.window_rule({ match = { class = "^(dev\\.duxlabs\\.shell|com\\.danklinux\\.dm
 
 -- DMS-RULE: id=dms-window-opaque, name=DMS Window Opaque
 hl.window_rule({ match = { class = "^(dev\\.duxlabs\\.shell|com\\.danklinux\\.dms)$" }, opaque = true })
+
+hl.layer_rule({ name = "dms-no-anim", match = { namespace = "^dms:.*" }, no_anim = true })
+
+hl.layer_rule({ name = "quickshell-no-anim", match = { namespace = "^quickshell$" }, no_anim = true })

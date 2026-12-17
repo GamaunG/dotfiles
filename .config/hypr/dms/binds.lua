@@ -1,16 +1,41 @@
 local function layout_bind(bind_table)
 	return function()
 		local workspace = hl.get_active_special_workspace() or hl.get_active_workspace()
-
 		if not workspace then
 			return
 		end
 
-		local layout = workspace.tiled_layout
-
-		if bind_table[layout] then
-			hl.dispatch(bind_table[layout])
+		local action = bind_table[workspace.tiled_layout] or bind_table.default
+		if not action then
+			return
 		end
+
+		if type(action) == "function" then
+			action()
+		else
+			hl.dispatch(action)
+		end
+	end
+end
+
+local maximized_cols = {}
+hl.on("window.close", function(win)
+	if win and win.address then
+		maximized_cols[win.address] = nil
+	end
+end)
+
+local function toggle_scrolling_maximize()
+	local w = hl.get_active_window()
+	if not w or not w.address then
+		return
+	end
+	if maximized_cols[w.address] then
+		maximized_cols[w.address] = nil
+		hl.dispatch(hl.dsp.layout("colresize 0.667"))
+	else
+		maximized_cols[w.address] = true
+		hl.dispatch(hl.dsp.layout("colresize 1.0"))
 	end
 end
 
@@ -19,7 +44,7 @@ end
 -- === Application Launchers ===
 hl.bind("SUPER + T", hl.dsp.exec_cmd("alacritty"))
 hl.bind("SUPER + SHIFT + T", hl.dsp.exec_cmd("alacritty --class=floating"))
-hl.bind("SUPER + E", hl.dsp.exec_cmd("nautilus"))
+hl.bind("SUPER + E", hl.dsp.exec_cmd("nautilus --new-window"))
 hl.bind("SUPER + SHIFT + R", hl.dsp.exec_cmd("~/.local/bin/ocr"))
 hl.bind("SUPER + P", hl.dsp.exec_cmd("~/.local/bin/wofipass"))
 hl.bind("CTRL + SHIFT + R", hl.dsp.exec_cmd("killall -SIGUSR1 gpu-screen-recorder"))
@@ -71,46 +96,87 @@ hl.bind(
 
 -- === Window Management ===
 hl.bind("SUPER + Q", hl.dsp.window.close())
-hl.bind("SUPER + F", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }))
+hl.bind(
+	"SUPER + F",
+	layout_bind({
+		scrolling = toggle_scrolling_maximize,
+		default = hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }),
+	})
+)
 hl.bind("SUPER + SHIFT + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
 hl.bind("SUPER + G", hl.dsp.window.float({ action = "toggle" }))
 hl.bind("SUPER + O", hl.dsp.window.pin({ action = "toggle" }))
 hl.bind("SUPER + W", hl.dsp.group.toggle())
 hl.bind("SUPER + SHIFT + W", hl.dsp.exec_cmd("dms ipc call window-rules toggle"))
 hl.bind("SUPER + S", hl.dsp.exec_cmd("dms ipc call hypr toggleOverview"))
+hl.bind("SUPER + Tab", hl.dsp.focus({ workspace = "previous" }))
 
 -- === Focus Navigation ===
-hl.bind("SUPER + left", hl.dsp.focus({ direction = "l" }))
-hl.bind("SUPER + down", hl.dsp.focus({ direction = "d" }))
-hl.bind("SUPER + up", hl.dsp.focus({ direction = "u" }))
-hl.bind("SUPER + right", hl.dsp.focus({ direction = "r" }))
-hl.bind("SUPER + J", hl.dsp.focus({ direction = "d" }))
-hl.bind("SUPER + K", hl.dsp.focus({ direction = "u" }))
--- hl.bind("SUPER + L", hl.dsp.focus({ direction = "r" }))
 hl.bind(
-	"SUPER + L",
+	"SUPER + left",
 	layout_bind({
-		scrolling = hl.dsp.layout("focus r"),
-		dwindle = hl.dsp.layout("togglesplit"),
+		scrolling = hl.dsp.layout("focus l"),
+		default = hl.dsp.focus({ direction = "l" }),
 	})
 )
+hl.bind(
+	"SUPER + right",
+	layout_bind({
+		scrolling = hl.dsp.layout("focus r"),
+		default = hl.dsp.focus({ direction = "r" }),
+	})
+)
+hl.bind("SUPER + down", hl.dsp.focus({ direction = "d" }))
+hl.bind("SUPER + up", hl.dsp.focus({ direction = "u" }))
+
 hl.bind(
 	"SUPER + H",
 	layout_bind({
 		scrolling = hl.dsp.layout("focus l"),
-		dwindle = hl.dsp.layout("togglesplit"),
+		default = hl.dsp.focus({ direction = "l" }),
 	})
 )
+hl.bind(
+	"SUPER + L",
+	layout_bind({
+		scrolling = hl.dsp.layout("focus r"),
+		default = hl.dsp.focus({ direction = "r" }),
+	})
+)
+hl.bind("SUPER + J", hl.dsp.focus({ direction = "d" }))
+hl.bind("SUPER + K", hl.dsp.focus({ direction = "u" }))
 
--- === Window Movement ===
-hl.bind("SUPER + SHIFT + left", hl.dsp.window.move({ direction = "l" }))
+-- === Window / Column Movement ===
+hl.bind(
+	"SUPER + SHIFT + left",
+	layout_bind({
+		scrolling = hl.dsp.layout("swapcol l"),
+		default = hl.dsp.window.move({ direction = "l" }),
+	})
+)
+hl.bind(
+	"SUPER + SHIFT + right",
+	layout_bind({
+		scrolling = hl.dsp.layout("swapcol r"),
+		default = hl.dsp.window.move({ direction = "r" }),
+	})
+)
 hl.bind("SUPER + SHIFT + down", hl.dsp.window.move({ direction = "d" }))
 hl.bind("SUPER + SHIFT + up", hl.dsp.window.move({ direction = "u" }))
-hl.bind("SUPER + SHIFT + right", hl.dsp.window.move({ direction = "r" }))
-hl.bind("SUPER + SHIFT + H", hl.dsp.window.move({ direction = "l" }))
+
+hl.bind(
+	"SUPER + SHIFT + H",
+	layout_bind({
+		scrolling = hl.dsp.layout("swapcol l"),
+		default = hl.dsp.window.move({ direction = "l" }),
+	})
+)
+hl.bind(
+	"SUPER + SHIFT + L",
+	layout_bind({ scrolling = hl.dsp.layout("swapcol r"), default = hl.dsp.window.move({ direction = "r" }) })
+)
 hl.bind("SUPER + SHIFT + J", hl.dsp.window.move({ direction = "d" }))
 hl.bind("SUPER + SHIFT + K", hl.dsp.window.move({ direction = "u" }))
-hl.bind("SUPER + SHIFT + L", hl.dsp.window.move({ direction = "r" }))
 hl.bind("ALT + TAB", hl.dsp.window.cycle_next())
 hl.bind("SHIFT + ALT + TAB", hl.dsp.window.cycle_next({ prev = true }))
 
@@ -146,9 +212,6 @@ hl.bind("SUPER + CTRL + up", hl.dsp.window.move({ workspace = "e-1" }))
 hl.bind("SUPER + CTRL + U", hl.dsp.window.move({ workspace = "e+1" }))
 hl.bind("SUPER + CTRL + I", hl.dsp.window.move({ workspace = "e-1" }))
 
--- === Workspace Management ===
-hl.bind("CTRL + SHIFT + R", hl.dsp.exec_cmd("dms ipc call workspace-rename open"))
-
 -- === Move Workspaces ===
 hl.bind("SUPER + SHIFT + Page_Down", hl.dsp.window.move({ workspace = "e+1" }))
 hl.bind("SUPER + SHIFT + Page_Up", hl.dsp.window.move({ workspace = "e-1" }))
@@ -158,10 +221,34 @@ hl.bind("SUPER + SHIFT + I", hl.dsp.window.move({ workspace = "e-1" }))
 -- === Mouse Wheel Navigation ===
 hl.bind("SUPER + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
 hl.bind("SUPER + mouse_up", hl.dsp.focus({ workspace = "e-1" }))
-hl.bind("SUPER + CTRL + mouse_down", hl.dsp.window.move({ workspace = "e+1" }))
-hl.bind("SUPER + CTRL + mouse_up", hl.dsp.window.move({ workspace = "e-1" }))
-hl.bind("SUPER + SHIFT + mouse_down", hl.dsp.layout("focus r"))
-hl.bind("SUPER + SHIFT + mouse_up", hl.dsp.layout("focus l"))
+hl.bind(
+	"SUPER + SHIFT + mouse_down",
+	layout_bind({
+		scrolling = hl.dsp.layout("focus r"),
+		default = hl.dsp.focus({ direction = "r" }),
+	})
+)
+hl.bind(
+	"SUPER + SHIFT + mouse_up",
+	layout_bind({
+		scrolling = hl.dsp.layout("focus l"),
+		default = hl.dsp.focus({ direction = "l" }),
+	})
+)
+hl.bind(
+	"SUPER + CTRL + SHIFT + mouse_down",
+	layout_bind({
+		scrolling = hl.dsp.layout("swapcol r"),
+		default = hl.dsp.window.move({ direction = "r" }),
+	})
+)
+hl.bind(
+	"SUPER + CTRL + SHIFT + mouse_up",
+	layout_bind({
+		scrolling = hl.dsp.layout("swapcol l"),
+		default = hl.dsp.window.move({ direction = "l" }),
+	})
+)
 
 -- === Touchpad Gestures ===
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
@@ -191,19 +278,88 @@ hl.bind("SUPER + SHIFT + 9", hl.dsp.window.move({ workspace = "9" }))
 hl.bind("SUPER + SHIFT + 0", hl.dsp.window.move({ workspace = "10" }))
 
 -- === Column Management ===
-hl.bind("SUPER + bracketleft", hl.dsp.layout("preselect l"))
-hl.bind("SUPER + bracketright", hl.dsp.layout("preselect r"))
+hl.bind(
+	"SUPER + bracketleft",
+	layout_bind({
+		scrolling = hl.dsp.layout("consume_or_expel prev"),
+		dwindle = hl.dsp.layout("preselect l"),
+	})
+)
+hl.bind(
+	"SUPER + bracketright",
+	layout_bind({
+		scrolling = hl.dsp.layout("consume_or_expel next"),
+		dwindle = hl.dsp.layout("preselect r"),
+	})
+)
+hl.bind(
+	"SUPER + period",
+	layout_bind({
+		scrolling = hl.dsp.layout("promote"),
+	})
+)
 
 -- === Sizing & Layout ===
-hl.bind("SUPER + CTRL + F", hl.dsp.window.fullscreen({ mode = "maximized", action = "set" }))
-hl.bind("SUPER + C", hl.dsp.layout("focus"))
+hl.bind(
+	"SUPER + CTRL + F",
+	layout_bind({
+		scrolling = hl.dsp.layout("fit expand"),
+		default = hl.dsp.window.fullscreen({ mode = "maximized", action = "set" }),
+	})
+)
+hl.bind(
+	"SUPER + C",
+	layout_bind({
+		scrolling = hl.dsp.layout("center"),
+	})
+)
+hl.bind(
+	"SUPER + CTRL + C",
+	layout_bind({
+		scrolling = hl.dsp.layout("fit visible"),
+	})
+)
 hl.bind(
 	"SUPER + R",
 	layout_bind({
-		scrolling = hl.dsp.layout("colresize"),
+		scrolling = hl.dsp.layout("colresize +conf"),
 		dwindle = hl.dsp.layout("togglesplit"),
 	})
 )
+hl.bind(
+	"SUPER + ALT + R",
+	layout_bind({
+		scrolling = hl.dsp.layout("colresize -conf"),
+		dwindle = hl.dsp.layout("swapsplit"),
+	})
+)
+
+hl.bind(
+	"SUPER + minus",
+	layout_bind({
+		scrolling = hl.dsp.layout("colresize -0.05"),
+		default = hl.dsp.window.resize({ x = -100, y = 0, relative = true }),
+	}),
+	{ repeating = true }
+)
+hl.bind(
+	"SUPER + equal",
+	layout_bind({
+		scrolling = hl.dsp.layout("colresize +0.05"),
+		default = hl.dsp.window.resize({ x = 100, y = 0, relative = true }),
+	}),
+	{ repeating = true }
+)
+
+hl.bind("SUPER + SHIFT + Space", function()
+	local ws = hl.get_active_special_workspace() or hl.get_active_workspace()
+	if not ws then
+		return
+	end
+	local next_layout = ws.tiled_layout == "scrolling" and "dwindle" or "scrolling"
+	hl.workspace_rule({ workspace = ws.addressable_name, layout = next_layout })
+	hl.notification.create({ text = "Layout: " .. next_layout, timeout = 1000, icon = "info" })
+end)
 
 -- === Move/resize windows with mainMod + LMB/RMB and dragging ===
 hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true, description = "Move window" })

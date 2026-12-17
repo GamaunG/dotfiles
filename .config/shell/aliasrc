@@ -52,11 +52,14 @@ alias psr="pacman -Ss"                  # PackageSearchRepo
 alias psi="pacman -Qs"                  # PackageSearchInstalled
 alias psb="pacman -F"                   # PackageSearchBinary
 alias ppi="pacman -Si"                  # PackageInfo
+alias pob="pacman -Qo"                  # PackageOwnedBy
 alias fp="flatpak"                      # FlatPak
 alias fpi="flatpak install"             # FlatPakInstall
 alias fpu="flatpak update"              # FlatPakUpdate
 alias fprm="flatpak uninstall"          # FlatPakReMove
 alias fpcc="flatpak uninstall --unused" # FlatPakCleanCache
+alias fpl="flatpak list --app"			# FlatPakList
+alias fpla="flatpak list"				# FlatPakListAll
 alias fps="flatpak search"              # FlatPakSearch
 alias ue="fpu && puu"                   # UpdateEverything
 
@@ -110,6 +113,7 @@ alias gf="git fetch"
 
 ## Use neovim for vim if present.
 #[ -x "$(command -v nvim)" ] && alias vim="nvim" vimdiff="nvim -d"
+alias vimdiff="nvim -d"
 
 ## Use $XINITRC variable if file exists.
 #[ -f "$XINITRC" ] && alias startx="startx $XINITRC"
