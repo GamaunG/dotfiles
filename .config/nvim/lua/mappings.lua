@@ -8,7 +8,12 @@ local map = vim.keymap.set
 
 -- General
 map("n", "<leader>ch", "<cmd>NvCheatsheet<CR>", { desc = "Toggle nvcheatsheet" })
-map("n", "<Esc>", "<cmd>noh<CR>", { desc = "Clear highlights" })
+map("n", "<Esc>", function()
+	vim.cmd "noh"
+	if vim.fn.has "nvim-0.13" == 1 then
+		vim.api.nvim_buf_clear_namespace(0, vim.api.nvim_create_namespace "nvim.multicursor", 0, -1)
+	end
+end, { desc = "Clear highlights and multicursors" })
 map("n", "<C-c>", "<cmd>%y+<CR>", { desc = "Copy whole file to system clipboard" })
 map("v", "<C-c>", '"+y', { desc = "Copy selection to system clipboard" })
 map({ "n", "v", "x" }, "<leader>y", '"+y', { desc = "Copy to system clipboard" })
@@ -107,8 +112,8 @@ map("n", "<leader>th", function() require("nvchad.themes").open() end, { desc = 
 -- Gitsigns
 map("n", "]c", function() require("gitsigns").nav_hunk("next") end, { desc = "Next hunk" })
 map("n", "[c", function() require("gitsigns").nav_hunk("prev") end, { desc = "Prev hunk" })
-map("n", "]C", function() require("gitsigns").nav_hunk("last") end, { desc = "Last hunk" })
-map("n", "[C", function() require("gitsigns").nav_hunk("first") end, { desc = "First hunk" })
+map("n", "]G", function() require("gitsigns").nav_hunk("last") end, { desc = "Last hunk" })
+map("n", "[G", function() require("gitsigns").nav_hunk("first") end, { desc = "First hunk" })
 
 map("n", "<leader>hs", function() require("gitsigns").stage_hunk() end, { desc = "Stage hunk" })
 map("v", "<leader>hs", function() require("gitsigns").stage_hunk({ vim.fn.line("."), vim.fn.line("v") }) end, { desc = "Stage selected lines" })

@@ -155,7 +155,6 @@ copycfg() {
 	cp -r ./.zshenv "$HOME/"
 	cp -r ./.config/* "$CONFDIR/" 2>/dev/null
 	cp -r ./.local/* "$HOME/.local/"
-	ln -sf "$CONFDIR/lf/lfub" ~/.local/bin/lfub
 	[ -f "$CONFDIR/shell/aliasrc-extra" ] || printf "#!/bin/sh\n\n# Extra aliases.\n# This file will not be overwritten when you rerun ./install.sh -c\n# Main file: \$XDG_CONFIG_HOME/shell/aliasrc" >>"$CONFDIR/shell/aliasrc-extra"
 	# change distro-specific aliases
 

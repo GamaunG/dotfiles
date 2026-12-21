@@ -118,18 +118,11 @@ alias vimdiff="nvim -d"
 ## Use $XINITRC variable if file exists.
 #[ -f "$XINITRC" ] && alias startx="startx $XINITRC"
 
-[ -x "$(command -v lfub)" ] && alias lf="lfub"
 ## Scripts
 ## Use lf to switch directories. Bound to Ctrl+o in ~/.config/zsh/.zshrc
 lfcd() {
-	tmp="$(mktemp -uq)"
-	trap 'rm -f $tmp >/dev/null 2>&1 && trap - HUP INT QUIT TERM PWR EXIT' HUP INT QUIT TERM PWR EXIT
-	lf -last-dir-path="$tmp" "$@"
-	if [ -f "$tmp" ]; then
-		dir="$(command cat "$tmp")"
-		[ -d "$dir" ] && [ "$dir" != "$(pwd)" ] && cd "$dir"
-	fi
-	return 0
+	dir="$(command lf -print-last-dir "$@")" || return
+	[ -d "$dir" ] && [ "$dir" != "$PWD" ] && cd -- "$dir"
 }
 
 ## mkdir+cd

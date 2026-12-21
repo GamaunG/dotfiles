@@ -13,6 +13,7 @@ vim.opt.rtp:prepend(lazypath)
 
 local lazy_config = require "configs.lazy"
 
+require "langmap"
 -- load plugins
 require("lazy").setup({
 	{
@@ -32,7 +33,6 @@ dofile(vim.g.base46_cache .. "statusline")
 require "options"
 require "nvchad.autocmds"
 require "autocmds"
-require "langmap"
 pcall(require, "shortcuts")
 
 vim.schedule(function()

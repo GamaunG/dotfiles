@@ -250,7 +250,7 @@
         {
           "id": "focusedWindow",
           "enabled": true,
-          "focusedWindowCompactMode": false
+          "focusedWindowShowAppName": true
         }
       ],
       "centerWidgets": [
@@ -268,15 +268,30 @@
           "enabled": true
         },
         {
-          "id": "cpuUsage",
+          "id": "sysmon",
           "enabled": true,
-          "minimumWidth": true
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "cpu",
+              "vals": [
+                "usage"
+              ]
+            }
+          ]
         },
         {
-          "id": "memUsage",
+          "id": "sysmon",
           "enabled": true,
-          "minimumWidth": true,
-          "showSwap": false
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "memory",
+              "vals": [
+                "used"
+              ]
+            }
+          ]
         },
         {
           "id": "keyboard_layout_name",
@@ -387,7 +402,7 @@
         {
           "id": "focusedWindow",
           "enabled": true,
-          "focusedWindowCompactMode": false
+          "focusedWindowShowAppName": true
         }
       ],
       "centerWidgets": [
@@ -403,15 +418,30 @@
           "enabled": true
         },
         {
-          "id": "cpuUsage",
+          "id": "sysmon",
           "enabled": true,
-          "minimumWidth": true
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "cpu",
+              "vals": [
+                "usage"
+              ]
+            }
+          ]
         },
         {
-          "id": "memUsage",
+          "id": "sysmon",
           "enabled": true,
-          "minimumWidth": true,
-          "showSwap": false
+          "popout": "processes",
+          "metrics": [
+            {
+              "device": "memory",
+              "vals": [
+                "used"
+              ]
+            }
+          ]
         },
         {
           "id": "keyboard_layout_name",
@@ -515,7 +545,7 @@
     }
   },
   "clipboardUseOverlayLayer": true,
-  "configVersion": 42,
+  "configVersion": 52,
   "lockScreenWidgetInstances": [
     {
       "id": "lock_clock",
@@ -704,7 +734,6 @@
     }
   ],
   "radiusStrength": 47,
-  "animationDuration": 150,
   "dockConfigs": [
     {
       "id": "dock",
@@ -723,6 +752,7 @@
       "spacing": 8,
       "itemSpacing": 8,
       "margin": 0,
+      "notch": false,
       "bottomGap": 0,
       "transparency": 1,
       "followInterfaceStyle": true,
@@ -730,10 +760,12 @@
       "smartAutoHide": false,
       "useOverlayLayer": false,
       "editOnRightClick": false,
+      "showEditWidgetsInContextMenu": true,
       "showOnFullscreen": false,
       "openOnOverview": false,
       "groupByApp": false,
       "separatePinnedAndRunningApps": false,
+      "showRunningApps": true,
       "restoreSpecialWorkspaceOnClick": false,
       "isolateDisplays": false,
       "indicatorStyle": "circle",
@@ -792,7 +824,6 @@
       "panelRows": 8
     }
   },
-  "notificationAnimationDuration": 150,
   "dmsWindowsFloatingSeeded": [
     "niri",
     "hyprland"
@@ -923,5 +954,8 @@
   "updaterIncludeFlatpak": false,
   "updaterAllowAUR": false,
   "clipboardSize": "medium",
-  "density": "comfortable"
+  "density": "comfortable",
+  "motionDuration": 0,
+  "controlCenterColumns": 8,
+  "screenshotDir": ""
 }

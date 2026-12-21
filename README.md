@@ -15,7 +15,7 @@ Custom `lfrc` with all necessary functions:
   - Drag-and-drop (using [blobdrop](https://github.com/vimpostor/blobdrop))
   - Create symlink (works on all selected files)
   - Follow symlink
-  - Previewer script with image support (using [ueberzugpp](https://github.com/jstkdng/ueberzugpp)/kitty/[chafa](https://github.com/hpjansson/chafa))
+  - Previewer script with image support (using kitty/[chafa](https://github.com/hpjansson/chafa))
   - And more
 
 #### zsh

@@ -25,6 +25,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("dbus-update-activation-environment --systemd --all && systemctl --user start hyprland-session.target")
 	hl.exec_cmd("sh -c '~/.local/bin/qmk-hid-host -c ~/.config/qmk-hid-host.json >/dev/null'")
 	hl.exec_cmd("sh -c '~/.config/hypr/scripts/hyprland-per-window-layout'")
+	hl.exec_cmd("kdeconnectd")
 end)
 
 hl.on("hyprland.shutdown", function()
@@ -100,7 +101,7 @@ hl.config({
 	},
 
 	scrolling = {
-		column_width = 0.667,
+		column_width = 0.5,
 		explicit_column_widths = "0.333, 0.5, 0.667",
 		fullscreen_on_one_column = false,
 		focus_fit_method = 1,

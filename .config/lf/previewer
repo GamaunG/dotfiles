@@ -1,10 +1,10 @@
 #!/bin/sh
-# shellcheck disable=SC2015,SC2046
+# shellcheck disable=SC2015
 # Preview script built for use with lf and fzf
 # Based on Luke Smith's scripts https://github.com/LukeSmithxyz/voidrice
 
-# Same script, but without images:
-# $XDG_CONFIG_HOME/lf/previewer_noimages
+# Same script without images via symlink:
+# ln -s previewer ~/.config/lf/previewer_noimages
 
 # $1 - file path
 # $2 - terminal width
@@ -13,38 +13,67 @@
 # $5 - y
 
 # Dependencies:
-# images    - kitty terminal(works out of the box, ssh requires tweaking(mb not anymore)) or ueberzugpp (X11 or hyprland/sway) or chafa (symbols/sixel preview, work over ssh out of the box)
-# svg images- imagemagick
-# videos	- same as images + ffmpegthumbnailer
-# pdf		- poppler
-# archives  - tar for .tar.*, unzip for .zip, unrar for .rar
-# iso		- libcdio
-# html		- lynx (used by default), can be replaced with w3m or links
+# images     - kitty/ghostty (kitten icat or chafa -f kitty) or chafa (symbols/sixel preview, works over ssh out of the box)
+# avif/djvu  - imagemagick (+ djvulibre for djvu)
+# videos     - same as images + ffmpegthumbnailer
+# pdf        - poppler
+# archives   - tar for .tar.*, unzip for .zip, unrar for .rar
+# iso        - libcdio
+# html       - lynx (used by default), can be replaced with w3m or links
 
-mediainfo() {
+noimages=0
+case "$0" in
+	*noimages*) noimages=1 ;;
+esac
+
+has_kitty=0
+case "$TERM" in
+	xterm-kitty | xterm-ghostty) has_kitty=1 ;;
+esac
+
+# kitten icat memory transfer only works locally; use stream over SSH
+transfer_mode="memory"
+[ -n "$SSH_TTY" ] && transfer_mode="stream"
+
+can_image() {
+	[ "$noimages" -eq 0 ] || return 1
+	if [ "$has_kitty" -eq 1 ] && command -v kitten >/dev/null 2>&1; then
+		return 0
+	fi
+	command -v chafa >/dev/null 2>&1
+}
+
+cache_path() {
+	cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/lf"
+	[ -d "$cache_dir" ] || mkdir -p "$cache_dir"
+	hash="$(stat -L --printf '%i\0%s\0%Y\0%W\0%n' -- "$1" | sha256sum)"
+	printf '%s/thumb.%s' "$cache_dir" "${hash%% *}"
+}
+
+mediainfo_fmt() {
 	command mediainfo "$1" | sed '/Complete name/ s/\/.*\///; s/Complete name/Name/; s/\s*:/: \\/' | column -tL -s "\\"
 }
 
 image() {
-	if [ "$TERM" = "xterm-kitty" ] || [ "$TERM" = "xterm-ghostty" ]; then
-		kitten icat --stdin no --transfer-mode memory --place "${2}x$(($3 - 1))@${4}x${5}" "$1" </dev/null >/dev/tty
-	elif [ -f "$1" ] && [ -n "$UB_SOCKET" ]; then
-		ueberzug cmd -s "$UB_SOCKET" -a add -i PREVIEW -x "$4" -y "$5" --max-width "$(($2 - 1))" --max-height "$3" -f "$1"
-	elif [ $(which chafa 2>/dev/null) ]; then
-		chafa -s "$2x$3" --animate off --polite on "$1" || mediainfo "$6" # Auto
-		# chafa "$1" -f symbols -s "$(($2-3))x$(($3-2))" --animate false || mediainfo "$6" # Symbols
-		# chafa -f sixel -s "$2x$3" --animate off --polite on "$1" || mediainfo "$6" # Sixel
+	if [ "$has_kitty" -eq 1 ] && command -v kitten >/dev/null 2>&1; then
+		kitten icat --stdin no --transfer-mode "$transfer_mode" \
+			--place "${2}x$(($3 - 1))@${4}x${5}" "$1" </dev/null >/dev/tty
+	elif [ "$has_kitty" -eq 1 ] && command -v chafa >/dev/null 2>&1; then
+		chafa -f kitty -s "${2}x$(($3 - 1))" --animate off --polite on "$1" || mediainfo_fmt "$6"
+	elif command -v chafa >/dev/null 2>&1; then
+		chafa -s "${2}x${3}" --animate off --polite on "$1" || mediainfo_fmt "$6" # Auto
+		# chafa "$1" -f symbols -s "$(($2 - 3))x$(($3 - 2))" --animate off || mediainfo_fmt "$6" # Symbols
+		# chafa -f sixel -s "${2}x${3}" --animate off --polite on "$1" || mediainfo_fmt "$6" # Sixel
 		# Chafa can also be used with sixel-supported terminals (e.g. foot)
 	else
-		mediainfo "$6"
+		mediainfo_fmt "$6"
 	fi
 	exit 1
 }
 
 listarchive() {
 	case "$(basename "$1" | tr '[:upper:]' '[:lower:]')" in
-		*.zip) zipinfo -1 "$1" | stick "$1" ;;
-		*.jar) zipinfo -1 "$1" | stick "$1" ;;
+		*.zip | *.jar) zipinfo -1 "$1" | stick "$1" ;;
 		*.tar.gz) tar -ztf "$1" | stick "$1" ;;
 		*.tar.bz2) tar -jtf "$1" | stick "$1" ;;
 		*.tar.xz) tar -Jtf "$1" | stick "$1" ;;
@@ -56,7 +85,7 @@ listarchive() {
 }
 
 stick() {
-	if [ $(command -v tree) ]; then
+	if command -v tree >/dev/null 2>&1; then
 		basename "$1"
 		tree -C --fromfile | tail -n+2
 	else
@@ -65,88 +94,135 @@ stick() {
 }
 
 glowingrat() {
-	if [ $(which glow) ] && { [ "${1##*.}" = "md" ] || [ "${1##*.}" = "MD" ]; }; then
-		CLICOLOR_FORCE=1 glow -w "$(($2 - 6))" -s dark "$1"
-		exit 0
-	elif [ $(which bat) ]; then
-		bat -fn --terminal-width "$(($2 - 6))" "$1"
-	elif [ $(which batcat) ]; then
-		batcat -fn --terminal-width "$(($2 - 6))" "$1"
+	w="$(($2 - 1))"
+	case "$1" in
+		*.md | *.MD)
+			if command -v glow >/dev/null 2>&1; then
+				CLICOLOR_FORCE=1 glow -w "$w" -s dark "$1"
+				exit 0
+			fi
+			;;
+	esac
+	if command -v bat >/dev/null 2>&1; then
+		bat -fn --terminal-width "$w" --line-range :"$3" "$1"
+	elif command -v batcat >/dev/null 2>&1; then
+		batcat -fn --terminal-width "$w" --line-range :"$3" "$1"
 	else
-		cat "$1"
+		head -n "$3" "$1"
 	fi
 }
 
 # file -Lb --mime-type -- "$1"
-case "$(file -Lb --mime-type -- "$1")" in
+mime="$(file -Lb --mime-type -- "$1")"
+case "$mime" in
 	image/avif)
-		CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/lf/thumb.$(stat --printf '%n\0%i\0%F\0%s\0%W\0%Y' -- "$(readlink -f "$1")" | sha256sum | cut -d' ' -f1)"
-		[ ! -f "$CACHE" ] && convert "$1" "$CACHE.jpg"
-		image "$CACHE.jpg" "$2" "$3" "$4" "$5" "$1"
-		;;
-	image/vnd.djvu)
-		CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/lf/thumb.$(stat --printf '%n\0%i\0%F\0%s\0%W\0%Y' -- "$(readlink -f "$1")" | sha256sum | cut -d' ' -f1)"
-		[ ! -f "$CACHE" ] && djvused "$1" -e 'select 1; save-page-with /dev/stdout' | convert -density 200 - "$CACHE.jpg" >/dev/null 2>&1
-		image "$CACHE.jpg" "$2" "$3" "$4" "$5" "$1"
-		;;
-	image/svg+xml)
-		if [ "$UB_SOCKET" ]; then
-			CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/lf/thumb.$(stat --printf '%n\0%i\0%F\0%s\0%W\0%Y' -- "$(readlink -f "$1")" | sha256sum | cut -d' ' -f1)"
-			[ ! -f "$CACHE" ] && convert "$1" "$CACHE.jpg"
-			image "$CACHE.jpg" "$2" "$3" "$4" "$5" "$1"
-		else
-			image "$1" "$2" "$3" "$4" "$5" "$1"
-		fi
-		;;
-	image/*) image "$1" "$2" "$3" "$4" "$5" "$1" ;;
-	text/html) [ $(which lynx 2>/dev/null) ] && lynx -width="$4" -display_charset=utf-8 -dump "$1" || glowingrat "$1" "$4" ;;
-	text/troff) man ./ "$1" | col -b ;;
-	text/* | */xml | application/json | application/x-ndjson | application/javascript | application/x-wine-extension-ini) glowingrat "$1" "$4" ;;
-	audio/* | application/octet-stream | video/3gpp) mediainfo "$1" ;;
-	video/*)
-		if [ $(which ffmpegthumbnailer) ] && { [ "$UB_SOCKET" ] || [ "$TERM" = "xterm-kitty" ] || [ $(which chafa 2>/dev/null) ]; }; then
-			CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/lf/thumb.$(stat --printf '%n\0%i\0%F\0%s\0%W\0%Y' -- "$(readlink -f "$1")" | sha256sum | cut -d' ' -f1)"
-			[ ! -f "$CACHE" ] && ffmpegthumbnailer -i "$1" -o "$CACHE" -s 0 -q 4
+		if can_image; then
+			CACHE="$(cache_path "$1").jpg"
+			if [ ! -f "$CACHE" ]; then
+				command -v magick >/dev/null 2>&1 && magick "$1" "$CACHE" || convert "$1" "$CACHE"
+			fi
 			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
 		else
-			mediainfo "$1"
+			mediainfo_fmt "$1"
+		fi
+		;;
+	image/vnd.djvu)
+		if can_image; then
+			CACHE="$(cache_path "$1").jpg"
+			if [ ! -f "$CACHE" ]; then
+				if command -v magick >/dev/null 2>&1; then
+					djvused "$1" -e 'select 1; save-page-with /dev/stdout' | magick -density 120 - "$CACHE" >/dev/null 2>&1
+				else
+					djvused "$1" -e 'select 1; save-page-with /dev/stdout' | convert -density 120 - "$CACHE" >/dev/null 2>&1
+				fi
+			fi
+			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
+		else
+			mediainfo_fmt "$1"
+		fi
+		;;
+	image/*)
+		if can_image; then
+			image "$1" "$2" "$3" "$4" "$5" "$1"
+		else
+			mediainfo_fmt "$1"
+		fi
+		;;
+	text/html)
+		if command -v lynx >/dev/null 2>&1; then
+			lynx -width="$2" -display_charset=utf-8 -dump "$1"
+		else
+			glowingrat "$1" "$2" "$3"
+		fi
+		;;
+	text/troff)
+		man -l "$1" | col -b
+		;;
+	text/* | */xml | application/json | application/x-ndjson | application/javascript | application/x-wine-extension-ini)
+		glowingrat "$1" "$2" "$3"
+		;;
+	audio/* | application/octet-stream | video/3gpp)
+		mediainfo_fmt "$1"
+		;;
+	video/*)
+		if command -v ffmpegthumbnailer >/dev/null 2>&1 && can_image; then
+			CACHE="$(cache_path "$1")"
+			[ ! -f "$CACHE" ] && ffmpegthumbnailer -i "$1" -o "$CACHE" -s 720 -q 4
+			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
+		else
+			mediainfo_fmt "$1"
 		fi
 		;;
 	*/pdf)
-		if [ $(which pdftoppm) ] && { [ "$UB_SOCKET" ] || [ "$TERM" = "xterm-kitty" ] || [ $(which chafa 2>/dev/null) ]; }; then
-			CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/lf/thumb.$(stat --printf '%n\0%i\0%F\0%s\0%W\0%Y' -- "$(readlink -f "$1")" | sha256sum | cut -d' ' -f1)"
-			[ ! -f "$CACHE.jpg" ] && pdftoppm -jpeg -f 1 -singlefile "$1" "$CACHE"
+		if command -v pdftoppm >/dev/null 2>&1 && can_image; then
+			CACHE="$(cache_path "$1")"
+			[ ! -f "$CACHE.jpg" ] && pdftoppm -jpeg -f 1 -singlefile -scale-to-x 1000 -scale-to-y -1 "$1" "$CACHE"
 			image "$CACHE.jpg" "$2" "$3" "$4" "$5" "$1"
 		else
-			pdftotext "$1" -
+			pdftotext -f 1 -l 5 "$1" -
 		fi
 		;;
 	*/epub+zip | */mobi*)
-		if [ $(which gnome-epub-thumbnailer) ] && { [ "$UB_SOCKET" ] || [ "$TERM" = "xterm-kitty" ] || [ $(which chafa 2>/dev/null) ]; }; then
-			CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/lf/thumb.$(stat --printf '%n\0%i\0%F\0%s\0%W\0%Y' -- "$(readlink -f "$1")" | sha256sum | cut -d' ' -f1)"
-			[ ! -f "$CACHE.jpg" ] && gnome-epub-thumbnailer "$1" "$CACHE.jpg"
-			image "$CACHE.jpg" "$2" "$3" "$4" "$5" "$1"
+		if command -v gnome-epub-thumbnailer >/dev/null 2>&1 && can_image; then
+			CACHE="$(cache_path "$1").jpg"
+			[ ! -f "$CACHE" ] && gnome-epub-thumbnailer "$1" "$CACHE"
+			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
 		else
-			mediainfo "$1"
+			mediainfo_fmt "$1"
 		fi
 		;;
-	application/*zip | application/*7z* | application/x-rar | application/x-bzip2 | application/x-xz | application/zstd | application/vnd.rar | application/java-archive) listarchive "$1" ;;
-	application/x-iso9660-image) iso-info -l --no-header "$1" ;;
-	*opendocument*) [ $(which odt2txt 2>/dev/null) ] && odt2txt "$1" || echo "odt2txt not installed" ;;
-	application/vnd.openxmlformats-officedocument.wordprocessingml.document) [ $(which docx2txt 2>/dev/null) ] && docx2txt "$1" - || echo "docx2txt not installed" ;;
-	application/pgp-encrypted) gpg -d -- "$1" ;;
-	application/vnd.sqlite3) sqlist "$1" ;;
-	application/x-pie-executable | application/x-executable | application/vnd.microsoft.portable-executable | application/x-sharedlib | application/x-mach-binary)
+	application/*zip | application/*7z* | application/x-rar | application/x-bzip2 | application/x-xz | application/zstd | application/vnd.rar | application/java-archive)
+		listarchive "$1"
+		;;
+	application/x-iso9660-image)
+		iso-info -l --no-header "$1"
+		;;
+	*opendocument*)
+		command -v odt2txt >/dev/null 2>&1 && odt2txt "$1" || echo "odt2txt not installed"
+		;;
+	application/vnd.openxmlformats-officedocument.wordprocessingml.document)
+		command -v docx2txt >/dev/null 2>&1 && docx2txt "$1" - || echo "docx2txt not installed"
+		;;
+	application/pgp-encrypted)
+		gpg --batch --no-tty -d -- "$1" 2>/dev/null
+		;;
+	application/vnd.sqlite3)
+		sqlist "$1"
+		;;
+	application/x-pie-executable | application/x-executable | application/vnd.microsoft.portable-executable | application/x-sharedlib | application/x-mach-binary | application/x-object)
 		file -L "$1" | cut -d: -f2- | tr ',' '\n' | sed 's/^[[:space:]]*//'
-		if readelf -d "$1" 2>/dev/null | grep NEEDED >/dev/null; then
-			echo
-			echo "Dependencies:"
-			readelf -d "$1" | grep NEEDED | sed 's/.*Shared library: \[\(.*\)\]/\1/'
+		deps="$(readelf -d "$1" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
+		if [ -n "$deps" ]; then
+			printf '\nDependencies:\n%s\n' "$deps"
 		fi
 		;;
-	font/sfnt | font/ttf | application/vnd.ms-opentype) fc-scan -b "$1" ;;
+	font/* | application/font-* | application/x-font-* | application/vnd.ms-opentype)
+		fc-scan -b "$1"
+		;;
 	inode/x-empty) ;;
-	*) printf "Unsupported mime-type: " && file -Lb --mime-type -- "$1" ;;
+	*)
+		printf 'Unsupported mime-type: %s\n' "$mime"
+		;;
 esac
 
 #exit 1 # uncomment to disable preview caching

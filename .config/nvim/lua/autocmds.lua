@@ -15,11 +15,17 @@ autocmd("BufReadPost", {
 	end,
 })
 
-autocmd("TextYankPost", {
-	desc = "Highlight when yanking (copying) text",
+local hl_events = { "TextYankPost" }
+if vim.fn.has "nvim-0.13" == 1 then
+	table.insert(hl_events, "TextPutPost")
+end
+
+autocmd(hl_events, {
+	desc = "Highlight when yanking (and putting in 0.13+) text",
 	group = vim.api.nvim_create_augroup("highlight-yank", { clear = true }),
 	callback = function()
-		vim.highlight.on_yank {
+		local hl_op = vim.hl.hl_op or vim.hl.on_yank
+		hl_op {
 			higroup = "PmenuThumb",
 			priority = 1025, -- ibl.config.scope.priority + 1
 			-- timeout = 100,
