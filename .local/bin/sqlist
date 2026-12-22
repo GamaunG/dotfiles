@@ -1,67 +1,153 @@
-#!/bin/dash
+#!/bin/bash
 
-set -uf
+set -uo pipefail
 
-LIM="10"
+LIM=10
+
 usage() {
-	echo "Usage: $0 DB_PATH [TABLE...]"
-	echo "If no tables are specified, lists all tables with a $LIM-row limit."
-	echo "If tables are specified, shows all rows of these tables."
+	cat <<-EOF
+		Usage: ${0##*/} [-c] DB_PATH [TABLE...]
+		If no tables are specified, lists all tables with a $LIM-row limit.
+		If tables are specified, shows all rows of these tables.
+		  -c, --count  show exact row count (can be slow on very large tables)
+		  -h, --help   show this help message
+	EOF
 }
 
 if ! command -v sqlite3 >/dev/null 2>&1; then
-	echo "sqlite3 is not installed"
+	printf 'sqlite3 is not installed\n' >&2
 	exit 1
 fi
 
-if [ $# -lt 1 ]; then
-	usage
+EXACT_COUNT=0
+while (($# > 0)); do
+	case "$1" in
+		-h | --help)
+			usage
+			exit 0
+			;;
+		-c | --count)
+			EXACT_COUNT=1
+			shift
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			printf 'Unknown option: %s\n' "$1" >&2
+			usage >&2
+			exit 1
+			;;
+		*)
+			break
+			;;
+	esac
+done
+
+if (($# < 1)); then
+	usage >&2
+	exit 1
 fi
 
 DB="$1"
 shift
 
-if [ ! -f "$DB" ]; then
-	echo "Database file not found: $DB"
+# Protect against filenames starting with '-', ':memory:', 'file:', etc.
+case "$DB" in
+	/* | ./* | ../*) ;;
+	*) DB="./$DB" ;;
+esac
+
+if [[ ! -f $DB ]]; then
+	printf 'Database file not found: %s\n' "$DB" >&2
+	exit 1
+fi
+if [[ ! -r $DB ]]; then
+	printf 'Database file is not readable: %s\n' "$DB" >&2
 	exit 1
 fi
 
+run_sql() {
+	sqlite3 -bail -init /dev/null -readonly -cmd '.timeout 1000' "$DB" "$1"
+}
+
+run_table() {
+	sqlite3 -bail -init /dev/null -readonly -cmd '.timeout 1000' --table "$DB" "$1"
+}
+
 list_tables() {
-	TABLES="$(sqlite3 "$DB" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;")"
-	if [ -z "$TABLES" ]; then
-		echo "No tables found in this SQLite database."
-	else
-		echo "Tables in database:"
-		sqlite3 --table "$DB" "SELECT name AS 'Table Name' FROM sqlite_master WHERE type='table' ORDER BY name;"
-		echo
-		for t in $TABLES; do
-			ROWS="$(sqlite3 "$DB" "SELECT COUNT(*) FROM \"$t\";")"
-			if [ "$ROWS" -gt "$LIM" ]; then
-				echo "Table: $t ($ROWS rows total, showing first $LIM)"
-				sqlite3 --table "$DB" "SELECT * FROM \"$t\" LIMIT $LIM;"
-			else
-				echo "Table: $t"
-				sqlite3 --table "$DB" "SELECT * FROM \"$t\";"
-			fi
-			echo
-		done
+	local tables rc=0 t qt rows has_more
+	if ! tables="$(run_sql "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;")"; then
+		return 1
 	fi
+	if [[ -z $tables ]]; then
+		printf 'No tables found in this SQLite database.\n'
+		return 0
+	fi
+
+	printf 'Tables in database:\n'
+	run_table "SELECT name AS 'Table Name' FROM sqlite_master WHERE type='table' ORDER BY name;" || return 1
+	printf '\n'
+
+	while IFS= read -r t; do
+		[[ -z $t ]] && continue
+		qt=${t//'"'/'""'}
+
+		if ((EXACT_COUNT)); then
+			if ! rows="$(run_sql "SELECT COUNT(*) FROM \"$qt\";")" || [[ ! $rows =~ ^[0-9]+$ ]]; then
+				printf 'Table: %s (failed to read)\n\n' "$t" >&2
+				rc=1
+				continue
+			fi
+			if ((rows > LIM)); then
+				printf 'Table: %s (%s rows total, showing first %d)\n' "$t" "$rows" "$LIM"
+				run_table "SELECT * FROM \"$qt\" LIMIT $LIM;" || rc=1
+			else
+				printf 'Table: %s (%s rows)\n' "$t" "$rows"
+				run_table "SELECT * FROM \"$qt\";" || rc=1
+			fi
+		else
+			# Instant check without full table scan
+			if ! has_more="$(run_sql "SELECT 1 FROM \"$qt\" LIMIT 1 OFFSET $LIM;")"; then
+				printf 'Table: %s (failed to read)\n\n' "$t" >&2
+				rc=1
+				continue
+			fi
+			if [[ -n $has_more ]]; then
+				printf 'Table: %s (showing first %d rows)\n' "$t" "$LIM"
+				run_table "SELECT * FROM \"$qt\" LIMIT $LIM;" || rc=1
+			else
+				printf 'Table: %s\n' "$t"
+				run_table "SELECT * FROM \"$qt\" LIMIT $LIM;" || rc=1
+			fi
+		fi
+		printf '\n'
+	done <<<"$tables"
+	return "$rc"
 }
 
 show_tables() {
+	local rc=0 t st qt exists
 	for t in "$@"; do
-		EXISTS="$(sqlite3 "$DB" "SELECT name FROM sqlite_master WHERE type='table' AND name='$t';")"
-		if [ -z "$EXISTS" ]; then
-			echo "Table not found: $t"
+		st=${t//"'"/"''"}
+		qt=${t//'"'/'""'}
+		if ! exists="$(run_sql "SELECT 1 FROM sqlite_master WHERE type='table' AND name='$st';")"; then
+			return 1
+		fi
+		if [[ -z $exists ]]; then
+			printf 'Table not found: %s\n' "$t" >&2
+			rc=1
 			continue
 		fi
-		echo "Table: $t"
-		sqlite3 --table "$DB" "SELECT * FROM \"$t\";"
-		echo
+		printf 'Table: %s\n' "$t"
+		run_table "SELECT * FROM \"$qt\";" || rc=1
+		printf '\n'
 	done
+	return "$rc"
 }
 
-if [ $# -eq 0 ]; then
+if (($# == 0)); then
 	list_tables
 else
 	show_tables "$@"

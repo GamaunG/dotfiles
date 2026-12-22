@@ -1,6 +1,7 @@
---- dms-qml/Modules/DBar/Widgets/KeyboardLayoutLabels.js	2026-10-20 19:21:27.000000000 +0000
-+++ dms/Modules/DBar/Widgets/KeyboardLayoutLabels.js	2026-10-28 16:13:17.760732698 +0000
-@@ -21,7 +21,7 @@
+# tested on dms v2.2.1
+--- dms-qml/Modules/DBar/Widgets/KeyboardLayoutLabels.js	2026-12-18 19:51:43.000000000 +0000
++++ dms/Modules/DBar/Widgets/KeyboardLayoutLabels.js	2026-12-22 16:32:03.906481367 +0000
+@@ -23,7 +23,7 @@
          return applyOverride(code.toUpperCase(), overrides);
      const variant = match[2].trim();
      const isValid = validVariants.some(v => variant.toUpperCase().includes(v.toUpperCase())) || variant.length <= 3;

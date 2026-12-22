@@ -1,223 +1,647 @@
-#!/bin/sh
-# shellcheck disable=SC2015
-# Preview script built for use with lf and fzf
+#!/bin/bash
+# Preview script built for use with lf
 # Based on Luke Smith's scripts https://github.com/LukeSmithxyz/voidrice
 
 # Same script without images via symlink:
 # ln -s previewer ~/.config/lf/previewer_noimages
 
 # $1 - file path
-# $2 - terminal width
-# $3 - terminal height
+# $2 - preview width
+# $3 - preview height
 # $4 - x
 # $5 - y
+# $6 - mode ("preview" or "preload", added in lf r39)
 
 # Dependencies:
-# images     - kitty/ghostty (kitten icat or chafa -f kitty) or chafa (symbols/sixel preview, works over ssh out of the box)
-# avif/djvu  - imagemagick (+ djvulibre for djvu)
-# videos     - same as images + ffmpegthumbnailer
-# pdf        - poppler
-# archives   - tar for .tar.*, unzip for .zip, unrar for .rar
-# iso        - libcdio
-# html       - lynx (used by default), can be replaced with w3m or links
+# images        - kitty/ghostty (kitten icat or chafa -f kitty) or chafa (symbols/sixel preview, works over ssh out of the box)
+# avif/heic/jxl/svg/psd/raw/djvu - imagemagick (+ djvulibre for djvu)
+# videos        - same as images + ffmpegthumbnailer
+# pdf           - poppler
+# epub/mobi/azw - gnome-epub-thumbnailer (ships both gnome-epub-thumbnailer and gnome-mobi-thumbnailer)
+# archives      - tar, zipinfo (unzip), unrar, 7z (p7zip/7zip; also handles cab/deb/rpm/msi/dmg/wim/squashfs and serves as fallback)
+# iso           - libcdio (iso-info) or 7z
+# html/xhtml    - lynx (used by default), can be replaced with w3m or links
+# docs/db/fonts - odt2txt, docx2txt, sqlite3, fontconfig (fc-scan), mediainfo, bat, glow
+
+file="$1"
+w="${2:-80}"
+h="${3:-24}"
+x="${4:-0}"
+y="${5:-0}"
+mode="${6:-preview}"
+
+# Capture raw EPOCHREALTIME cheaply; only parsed if kitten icat fallback needs timing
+start_rt="$EPOCHREALTIME"
 
 noimages=0
-case "$0" in
-	*noimages*) noimages=1 ;;
-esac
+[[ $0 == *noimages* ]] && noimages=1
 
-has_kitty=0
-case "$TERM" in
-	xterm-kitty | xterm-ghostty) has_kitty=1 ;;
-esac
+_img_backend_checked=0
+img_backend=""
 
-# kitten icat memory transfer only works locally; use stream over SSH
-transfer_mode="memory"
-[ -n "$SSH_TTY" ] && transfer_mode="stream"
-
+# Detect image backend lazily only when previewing a graphical format
 can_image() {
-	[ "$noimages" -eq 0 ] || return 1
-	if [ "$has_kitty" -eq 1 ] && command -v kitten >/dev/null 2>&1; then
-		return 0
+	((noimages)) && return 1
+	if ((! _img_backend_checked)); then
+		_img_backend_checked=1
+		local has_kitty=0
+		case "${TERM:-}" in
+			xterm-kitty | xterm-ghostty) has_kitty=1 ;;
+		esac
+		if ((has_kitty)) && command -v kitten >/dev/null 2>&1; then
+			img_backend="kitten"
+		elif ((has_kitty)) && command -v chafa >/dev/null 2>&1; then
+			img_backend="chafa-kitty"
+		elif command -v chafa >/dev/null 2>&1; then
+			img_backend="chafa"
+		fi
 	fi
-	command -v chafa >/dev/null 2>&1
+	[[ -n $img_backend ]]
+}
+
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/lf"
+if [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
+	runtime_dir="$XDG_RUNTIME_DIR/lf"
+else
+	runtime_dir="/tmp/lf-$UID"
+fi
+
+_tmp_file=""
+cleanup() {
+	[[ -n $_tmp_file ]] && rm -f -- "$_tmp_file"
+}
+trap cleanup EXIT
+
+rt_to_ms() {
+	local t="$1"
+	local sec="${t%%[.,]*}" frac="${t#*[.,]}"
+	_ms=$((sec * 1000 + 10#${frac:0:3}))
 }
 
 cache_path() {
-	cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/lf"
-	[ -d "$cache_dir" ] || mkdir -p "$cache_dir"
-	hash="$(stat -L --printf '%i\0%s\0%Y\0%W\0%n' -- "$1" | sha256sum)"
-	printf '%s/thumb.%s' "$cache_dir" "${hash%% *}"
+	local target="$1" ext="${2:-}" meta hash
+	# Include device ID (%d) to avoid inode collisions across filesystems
+	meta="$(stat -L --printf '%d\0%i\0%s\0%Y\0%W\0%n' -- "$target" 2>/dev/null)" || return 1
+	hash="$(printf '%s' "$meta" | sha256sum)"
+	printf '%s/thumb.%s%s' "$cache_dir" "${hash%% *}" "$ext"
 }
 
 mediainfo_fmt() {
-	command mediainfo "$1" | sed '/Complete name/ s/\/.*\///; s/Complete name/Name/; s/\s*:/: \\/' | column -tL -s "\\"
+	if command -v mediainfo >/dev/null 2>&1; then
+		command mediainfo "$1" | sed '/Complete name/ s/\/.*\///; s/Complete name/Name/; s/\s*:/: \\/' | column -tL -s "\\"
+	else
+		file -Lb -- "$1"
+	fi
+}
+
+magick_convert() {
+	if command -v magick >/dev/null 2>&1; then
+		magick "$@"
+	elif command -v convert >/dev/null 2>&1; then
+		convert "$@"
+	else
+		return 1
+	fi
+}
+
+# Query and cache terminal window pixel dimensions in RAM (tmpfs)
+get_kitty_win() {
+	read -r _k_rows _k_cols < <(stty size </dev/tty 2>/dev/null) || return 1
+	((_k_rows > 0 && _k_cols > 0)) || return 1
+
+	local win_id
+	if [[ -n ${KITTY_WINDOW_ID:-} ]]; then
+		win_id="kitty_${KITTY_PID:-0}_${KITTY_WINDOW_ID}"
+	else
+		# Ghostty does not export KITTY_WINDOW_ID; key by tty to separate windows
+		local tty_name
+		tty_name="$(tty </dev/tty 2>/dev/null)" || tty_name="notty"
+		win_id="ghostty_${tty_name//\//_}"
+	fi
+
+	local win_cache="$runtime_dir/win_${win_id}_${_k_cols}x${_k_rows}"
+	local win_px=""
+	[[ -r $win_cache ]] && read -r win_px <"$win_cache"
+	if [[ ! $win_px =~ ^[0-9]+x[0-9]+$ ]]; then
+		win_px="$(kitten icat --print-window-size </dev/tty 2>/dev/null)" || return 1
+		[[ $win_px =~ ^[0-9]+x[0-9]+$ ]] || return 1
+		[[ -d $runtime_dir ]] || mkdir -p -- "$runtime_dir"
+		printf '%s\n' "$win_px" >"$win_cache"
+	fi
+	_k_win_w="${win_px%x*}"
+	_k_win_h="${win_px#*x}"
+}
+
+# Fast path for local PNG in kitty/ghostty: bypass kitten icat entirely via native t=f,f=100.
+# Preserves aspect ratio by passing only the limiting axis (c or r).
+kitty_send_png() {
+	local img="$1"
+	[[ $transfer_mode != "stream" ]] || return 1
+	[[ $mime == "image/png" || ${img,,} == *.png ]] || return 1
+
+	# Verify PNG signature + IHDR chunk and read dimensions in a single od call
+	local sig1 sig2 ihdr img_w img_h
+	read -r sig1 sig2 _ ihdr img_w img_h _ < <(od -An -tu4 --endian=big -w24 -N 24 -- "$img" 2>/dev/null) || return 1
+	((sig1 == 2303741511 && sig2 == 218765834 && ihdr == 1229472850)) || return 1
+	((img_w > 0 && img_h > 0 && img_w < 100000 && img_h < 100000)) || return 1
+
+	get_kitty_win || return 1
+	[[ $img == /* ]] || img="$PWD/$img"
+
+	local box_w=$((w * _k_win_w / _k_cols))
+	local box_h=$((place_h * _k_win_h / _k_rows))
+
+	local size_opt=""
+	if ((img_w > box_w || img_h > box_h)); then
+		if ((img_w * box_h >= img_h * box_w)); then
+			size_opt=",c=$w"
+		else
+			size_opt=",r=$place_h"
+		fi
+	fi
+
+	local b64_path
+	b64_path="$(printf '%s' "$img" | base64 -w0)"
+	printf '\033[s\033[%d;%dH\033_Ga=T,f=100,t=f,q=2,C=1%s;%s\033\\\033[u' \
+		"$((y + 1))" "$((x + 1))" "$size_opt" "$b64_path" >/dev/tty
 }
 
 image() {
-	if [ "$has_kitty" -eq 1 ] && command -v kitten >/dev/null 2>&1; then
-		kitten icat --stdin no --transfer-mode "$transfer_mode" \
-			--place "${2}x$(($3 - 1))@${4}x${5}" "$1" </dev/null >/dev/tty
-	elif [ "$has_kitty" -eq 1 ] && command -v chafa >/dev/null 2>&1; then
-		chafa -f kitty -s "${2}x$(($3 - 1))" --animate off --polite on "$1" || mediainfo_fmt "$6"
-	elif command -v chafa >/dev/null 2>&1; then
-		chafa -s "${2}x${3}" --animate off --polite on "$1" || mediainfo_fmt "$6" # Auto
-		# chafa "$1" -f symbols -s "$(($2 - 3))x$(($3 - 2))" --animate off || mediainfo_fmt "$6" # Symbols
-		# chafa -f sixel -s "${2}x${3}" --animate off --polite on "$1" || mediainfo_fmt "$6" # Sixel
-		# Chafa can also be used with sixel-supported terminals (e.g. foot)
-	else
-		mediainfo_fmt "$6"
-	fi
-	exit 1
-}
+	local img="$1" orig="$2" place_h="$h"
 
-listarchive() {
-	case "$(basename "$1" | tr '[:upper:]' '[:lower:]')" in
-		*.zip | *.jar) zipinfo -1 "$1" | stick "$1" ;;
-		*.tar.gz) tar -ztf "$1" | stick "$1" ;;
-		*.tar.bz2) tar -jtf "$1" | stick "$1" ;;
-		*.tar.xz) tar -Jtf "$1" | stick "$1" ;;
-		*.tar.zst) tar --zstd -tf "$1" | stick "$1" ;;
-		*.tar) tar -tf "$1" | stick "$1" ;;
-		*.rar) unrar lb "$1" | stick "$1" ;;
-		*.7z) printf "# Preview is disabled due to an error \n# with password protected archives" ;; #7z l "$1"
+	# Do not draw to /dev/tty or run non-cacheable chafa during lf preload
+	[[ $mode == "preload" ]] && exit 1
+
+	((h > 1)) && place_h=$((h - 1))
+
+	# kitten icat memory transfer only works locally; use stream over SSH
+	local transfer_mode="memory"
+	[[ -n ${SSH_TTY:-} || -n ${SSH_CONNECTION:-} ]] && transfer_mode="stream"
+
+	case "$img_backend" in
+		kitten)
+			# Fast native PNG path (~5ms, avoids lf's 100ms "loading..." flash)
+			if kitty_send_png "$img"; then
+				exit 1
+			fi
+			# Off-TTY kitten icat fallback for JPEG/WEBP/GIF or non-kitty terminals
+			if [[ $transfer_mode != "stream" ]] && get_kitty_win; then
+				local esc
+				if esc="$(kitten icat --stdin no --transfer-mode "$transfer_mode" \
+					--use-window-size "${_k_cols},${_k_rows},${_k_win_w},${_k_win_h}" \
+					--place "${w}x${place_h}@${x}x${y}" -- "$img" 2>/dev/null)" && [[ -n $esc ]]; then
+					rt_to_ms "$start_rt"
+					local start_ms=$_ms
+					rt_to_ms "$EPOCHREALTIME"
+					local elapsed=$((_ms - start_ms))
+					# Avoid writing to the shared PTY right as lf draws "loading..." at ~100ms
+					if ((elapsed >= 90 && elapsed <= 135)); then
+						local _delay
+						printf -v _delay '0.%03d' "$((140 - elapsed))"
+						sleep "$_delay"
+					fi
+					printf '%s' "$esc" >/dev/tty
+					exit 1
+				fi
+			fi
+			kitten icat --stdin no --transfer-mode "$transfer_mode" \
+				--place "${w}x${place_h}@${x}x${y}" -- "$img" </dev/null >/dev/tty ||
+				mediainfo_fmt "$orig"
+			;;
+		chafa-kitty)
+			chafa -f kitty -s "${w}x${place_h}" --animate off --polite on -- "$img" ||
+				mediainfo_fmt "$orig"
+			;;
+		chafa)
+			chafa -s "${w}x${h}" --animate off --polite on -- "$img" ||
+				mediainfo_fmt "$orig" # Auto
+			# chafa -f symbols -s "$((w - 3))x$((h - 2))" --animate off -- "$img" || mediainfo_fmt "$orig" # Symbols
+			# chafa -f sixel -s "${w}x${h}" --animate off --polite on -- "$img" || mediainfo_fmt "$orig" # Sixel
+			# Chafa can also be used with sixel-supported terminals (e.g. foot)
+			;;
+		*)
+			mediainfo_fmt "$orig"
+			;;
 	esac
+	exit 1
 }
 
 stick() {
 	if command -v tree >/dev/null 2>&1; then
-		basename "$1"
+		printf '%s\n' "${1##*/}"
 		tree -C --fromfile | tail -n+2
 	else
 		cat
 	fi
 }
 
-glowingrat() {
-	w="$(($2 - 1))"
-	case "$1" in
-		*.md | *.MD)
-			if command -v glow >/dev/null 2>&1; then
-				CLICOLOR_FORCE=1 glow -w "$w" -s dark "$1"
-				exit 0
+list_7z() {
+	local f="$1" on_err="${2:-}" out line
+	if command -v 7z >/dev/null 2>&1; then
+		# -p- avoids hanging on header-encrypted archives; fails cleanly with non-zero exit
+		if out="$(7z l -ba -slt -p- -- "$f" </dev/null 2>/dev/null)"; then
+			if [[ -n $out ]]; then
+				while IFS= read -r line; do
+					[[ $line == "Path = "* ]] && printf '%s\n' "${line#Path = }"
+				done <<<"$out" | stick "$f"
+				return 0
+			elif [[ $on_err != "file" ]]; then
+				return 0
 			fi
-			;;
-	esac
-	if command -v bat >/dev/null 2>&1; then
-		bat -fn --terminal-width "$w" --line-range :"$3" "$1"
-	elif command -v batcat >/dev/null 2>&1; then
-		batcat -fn --terminal-width "$w" --line-range :"$3" "$1"
+		fi
+		if [[ $on_err == "file" ]]; then
+			file -Lb -- "$f"
+		else
+			printf '# Preview unavailable (encrypted or unreadable archive)\n'
+		fi
+	elif [[ $on_err == "file" ]]; then
+		file -Lb -- "$f"
 	else
-		head -n "$3" "$1"
+		printf '7z not installed\n'
 	fi
 }
 
-# file -Lb --mime-type -- "$1"
-mime="$(file -Lb --mime-type -- "$1")"
+list_zip() {
+	local f="$1"
+	if command -v zipinfo >/dev/null 2>&1; then
+		zipinfo -1 "$f" | stick "$f"
+	elif command -v 7z >/dev/null 2>&1; then
+		list_7z "$f"
+	else
+		printf 'zipinfo not installed\n'
+	fi
+}
+
+list_tar() {
+	local f="$1"
+	if command -v tar >/dev/null 2>&1; then
+		# GNU tar auto-detects compression format
+		tar -tf -- "$f" | stick "$f"
+	else
+		printf 'tar not installed\n'
+	fi
+}
+
+list_rar() {
+	local f="$1"
+	if command -v unrar >/dev/null 2>&1; then
+		# -p- disables interactive password prompts on encrypted headers
+		(
+			set -o pipefail
+			unrar lb -p- "$f" </dev/null 2>/dev/null | stick "$f"
+		) || printf '# Preview unavailable (encrypted or unreadable RAR archive)\n'
+	elif command -v 7z >/dev/null 2>&1; then
+		list_7z "$f"
+	else
+		printf 'unrar not installed\n'
+	fi
+}
+
+list_archive() {
+	local f="$1"
+	case "${f,,}" in
+		*.zip | *.jar | *.war | *.ear | *.apk | *.whl | *.xpi | *.crx | *.cbz | *.vsix | *.ipa | *.aar | *.oxt | *.nupkg | *.appx | *.msix | *.love | *.mcpack | *.mcworld)
+			list_zip "$f"
+			;;
+		*.tar | *.tar.gz | *.tgz | *.tar.bz | *.tar.bz2 | *.tbz | *.tbz2 | *.tar.xz | *.txz | *.tar.zst | *.tzst | *.tar.lz | *.tar.lzma | *.tlz | *.tar.lzo | *.tar.z | *.tar.lz4 | *.tlz4)
+			list_tar "$f"
+			;;
+		*.gz)
+			if command -v gzip >/dev/null 2>&1; then
+				gzip -l -- "$f" 2>/dev/null || file -Lb -- "$f"
+			else
+				file -Lb -- "$f"
+			fi
+			;;
+		*.xz)
+			if command -v xz >/dev/null 2>&1; then
+				xz -l -- "$f" 2>/dev/null || file -Lb -- "$f"
+			else
+				file -Lb -- "$f"
+			fi
+			;;
+		*.zst)
+			if command -v zstd >/dev/null 2>&1; then
+				zstd -l -- "$f" 2>/dev/null || file -Lb -- "$f"
+			else
+				file -Lb -- "$f"
+			fi
+			;;
+		*.lz4)
+			if command -v lz4 >/dev/null 2>&1; then
+				lz4 -l -- "$f" 2>/dev/null || file -Lb -- "$f"
+			else
+				file -Lb -- "$f"
+			fi
+			;;
+		*.bz | *.bz2)
+			# bzip2 has no listing option
+			file -Lb -- "$f"
+			;;
+		*.rar | *.cbr)
+			list_rar "$f"
+			;;
+		*.7z | *.cab | *.deb | *.rpm | *.msi | *.dmg | *.wim | *.esd | *.swm | *.arj | *.lha | *.lzh | *.cpio | *.xar | *.pkg | *.squashfs | *.sfs | *.z)
+			list_7z "$f"
+			;;
+		*)
+			# Fallback for renamed archives detected by MIME type
+			case "$mime" in
+				application/zip | application/x-zip-compressed | application/java-archive | application/vnd.android.package-archive | application/x-cbz | application/vnd.comicbook+zip | application/x-xpinstall | application/x-chrome-extension)
+					list_zip "$f"
+					;;
+				application/x-tar | application/x-gtar | application/*-compressed-tar)
+					list_tar "$f"
+					;;
+				application/vnd.rar | application/x-rar | application/x-rar-compressed | application/x-cbr | application/vnd.comicbook-rar)
+					list_rar "$f"
+					;;
+				application/x-7z-compressed | application/vnd.ms-cab-compressed | application/vnd.debian.binary-package | application/x-debian-package | application/x-rpm | application/x-msi | application/x-apple-diskimage | application/x-ms-wim | application/x-arj | application/x-lha | application/x-lzh-compressed | application/x-cpio | application/x-xar | application/vnd.squashfs | application/x-compress | application/x-archive)
+					list_7z "$f"
+					;;
+				*)
+					file -Lb -- "$f"
+					;;
+			esac
+			;;
+	esac
+}
+
+preview_text() {
+	local f="$1" tw=$((w - 1))
+	((tw < 1)) && tw=1
+
+	if [[ $mime == "text/markdown" || ${f,,} == *.md || ${f,,} == *.markdown || ${f,,} == *.mdx ]]; then
+		if command -v glow >/dev/null 2>&1; then
+			CLICOLOR_FORCE=1 glow -w "$tw" -s dark -- "$f"
+			return
+		fi
+	fi
+	if command -v bat >/dev/null 2>&1; then
+		bat -fn --terminal-width "$tw" --line-range :"$h" -- "$f"
+	elif command -v batcat >/dev/null 2>&1; then
+		batcat -fn --terminal-width "$tw" --line-range :"$h" -- "$f"
+	else
+		head -n "$h" -- "$f"
+	fi
+}
+
+# Atomically move generated temp thumbnail into place or delete on failure
+commit_cache() {
+	local tmp="$1" dest="$2"
+	if [[ -s $tmp ]]; then
+		mv -f -- "$tmp" "$dest"
+	else
+		rm -f -- "$tmp"
+	fi
+}
+
+# Generate thumbnail via callback if not cached, then display or fall back
+preview_cached() {
+	local ext="$1" gen="$2" fb="${3:-mediainfo_fmt}"
+	if can_image; then
+		local cache
+		if cache="$(cache_path "$file" "$ext")"; then
+			if [[ ! -s $cache ]]; then
+				[[ -d $cache_dir ]] || mkdir -p -- "$cache_dir"
+				local tmp="${cache%.*}.tmp.$$${ext}"
+				_tmp_file="$tmp"
+				"$gen" "$file" "$tmp"
+				commit_cache "$tmp" "$cache"
+				_tmp_file=""
+			fi
+			if [[ -s $cache ]]; then
+				image "$cache" "$file"
+			fi
+		fi
+	fi
+	"$fb" "$file"
+}
+
+# Thumbnail generator callbacks
+gen_magick() {
+	# [0] prevents multi-layer/multi-page formats (XCF/PSD/TIFF) from producing numbered output files
+	magick_convert "${1}[0]" -resize '1000x1000>' "$2" >/dev/null 2>&1
+}
+
+gen_svg() {
+	magick_convert -background none "$1" -resize '1000x1000>' "$2" >/dev/null 2>&1
+}
+
+gen_djvu() {
+	if command -v ddjvu >/dev/null 2>&1; then
+		# Prefer ddjvu so ImageMagick does not need its optional djvu delegate
+		ddjvu -format=ppm -page=1 -size=1000x1000 "$1" - 2>/dev/null |
+			magick_convert - "$2" >/dev/null 2>&1
+	elif command -v djvused >/dev/null 2>&1; then
+		djvused "$1" -e 'select 1; save-page-with /dev/stdout' 2>/dev/null |
+			magick_convert -density 120 - "$2" >/dev/null 2>&1
+	fi
+}
+
+gen_video() {
+	command -v ffmpegthumbnailer >/dev/null 2>&1 || return 1
+	# Explicit -c jpeg + .jpg extension; otherwise ffmpegthumbnailer writes PNG and ignores -q
+	ffmpegthumbnailer -i "$1" -o "$2" -c jpeg -s 720 -q 4 >/dev/null 2>&1
+}
+
+gen_pdf() {
+	command -v pdftoppm >/dev/null 2>&1 || return 1
+	pdftoppm -jpeg -f 1 -singlefile -scale-to-x 1000 -scale-to-y -1 "$1" "${2%.jpg}" >/dev/null 2>&1
+}
+
+pdf_fallback() {
+	if command -v pdftotext >/dev/null 2>&1; then
+		pdftotext -f 1 -l 5 "$1" -
+	else
+		mediainfo_fmt "$1"
+	fi
+}
+
+gen_epub() {
+	command -v gnome-epub-thumbnailer >/dev/null 2>&1 &&
+		gnome-epub-thumbnailer -s 1000 "$1" "$2" >/dev/null 2>&1
+}
+
+gen_mobi() {
+	command -v gnome-mobi-thumbnailer >/dev/null 2>&1 &&
+		gnome-mobi-thumbnailer -s 1000 "$1" "$2" >/dev/null 2>&1
+}
+
+# file -Lb --mime-type -- "$file"
+mime="$(file -Lb --mime-type -- "$file")"
 case "$mime" in
-	image/avif)
-		if can_image; then
-			CACHE="$(cache_path "$1").jpg"
-			if [ ! -f "$CACHE" ]; then
-				command -v magick >/dev/null 2>&1 && magick "$1" "$CACHE" || convert "$1" "$CACHE"
-			fi
-			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
-		else
-			mediainfo_fmt "$1"
-		fi
+	image/avif | image/heic | image/heif | image/jxl | image/x-xcf | \
+		image/vnd.adobe.photoshop | image/tiff | image/x-icon | image/vnd.microsoft.icon | \
+		image/x-tga | image/x-targa | image/x-exr | image/x-canon-cr2 | image/x-nikon-nef | \
+		image/x-sony-arw | image/x-adobe-dng | image/x-dcraw | \
+		image/x-portable-pixmap | image/x-portable-graymap | image/x-portable-bitmap | \
+		image/x-xpixmap | application/postscript | image/x-eps)
+		preview_cached .jpg gen_magick
 		;;
-	image/vnd.djvu)
-		if can_image; then
-			CACHE="$(cache_path "$1").jpg"
-			if [ ! -f "$CACHE" ]; then
-				if command -v magick >/dev/null 2>&1; then
-					djvused "$1" -e 'select 1; save-page-with /dev/stdout' | magick -density 120 - "$CACHE" >/dev/null 2>&1
-				else
-					djvused "$1" -e 'select 1; save-page-with /dev/stdout' | convert -density 120 - "$CACHE" >/dev/null 2>&1
-				fi
-			fi
-			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
-		else
-			mediainfo_fmt "$1"
-		fi
+	image/svg+xml)
+		preview_cached .png gen_svg
+		;;
+	image/vnd.djvu | image/x-djvu)
+		preview_cached .jpg gen_djvu
 		;;
 	image/*)
+		[[ $mode == "preload" ]] && exit 1
 		if can_image; then
-			image "$1" "$2" "$3" "$4" "$5" "$1"
+			image "$file" "$file"
 		else
-			mediainfo_fmt "$1"
+			mediainfo_fmt "$file"
 		fi
 		;;
-	text/html)
+	text/html | application/xhtml+xml)
 		if command -v lynx >/dev/null 2>&1; then
-			lynx -width="$2" -display_charset=utf-8 -dump "$1"
+			lynx -width="$w" -display_charset=utf-8 -dump -- "$file"
 		else
-			glowingrat "$1" "$2" "$3"
+			preview_text "$file"
 		fi
 		;;
 	text/troff)
-		man -l "$1" | col -b
-		;;
-	text/* | */xml | application/json | application/x-ndjson | application/javascript | application/x-wine-extension-ini)
-		glowingrat "$1" "$2" "$3"
-		;;
-	audio/* | application/octet-stream | video/3gpp)
-		mediainfo_fmt "$1"
-		;;
-	video/*)
-		if command -v ffmpegthumbnailer >/dev/null 2>&1 && can_image; then
-			CACHE="$(cache_path "$1")"
-			[ ! -f "$CACHE" ] && ffmpegthumbnailer -i "$1" -o "$CACHE" -s 720 -q 4
-			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
+		if command -v man >/dev/null 2>&1 && command -v col >/dev/null 2>&1; then
+			MANWIDTH="$w" man -l -- "$file" 2>/dev/null | col -b
 		else
-			mediainfo_fmt "$1"
+			preview_text "$file"
 		fi
+		;;
+	text/* | */xml | *+xml | application/*json | *+json | \
+		application/javascript | application/x-javascript | application/ecmascript | \
+		application/typescript | application/x-typescript | \
+		application/x-sh | application/x-shellscript | application/x-wine-extension-ini | \
+		application/yaml | application/x-yaml | application/toml | application/x-subrip | \
+		application/sql | application/x-sql | application/pgp-keys | application/pgp-signature | \
+		application/x-desktop | application/x-perl | application/x-python | \
+		application/x-ruby | application/x-php | application/x-httpd-php | \
+		application/x-tex | application/x-latex | application/csv | application/graphql)
+		preview_text "$file"
+		;;
+	audio/* | application/ogg)
+		mediainfo_fmt "$file"
+		;;
+	video/* | application/mxf | application/vnd.rn-realmedia)
+		preview_cached .jpg gen_video
 		;;
 	*/pdf)
-		if command -v pdftoppm >/dev/null 2>&1 && can_image; then
-			CACHE="$(cache_path "$1")"
-			[ ! -f "$CACHE.jpg" ] && pdftoppm -jpeg -f 1 -singlefile -scale-to-x 1000 -scale-to-y -1 "$1" "$CACHE"
-			image "$CACHE.jpg" "$2" "$3" "$4" "$5" "$1"
+		preview_cached .jpg gen_pdf pdf_fallback
+		;;
+	application/epub+zip | */epub+zip)
+		preview_cached .png gen_epub
+		;;
+	application/x-mobipocket-ebook | application/vnd.amazon.ebook | */*mobi*)
+		preview_cached .png gen_mobi
+		;;
+	application/octet-stream)
+		case "${file,,}" in
+			*.mobi | *.azw | *.azw3 | *.prc)
+				preview_cached .png gen_mobi
+				;;
+			*.img | *.ima | *.vhd | *.vhdx | *.vmdk | *.vdi | *.qcow | *.qcow2)
+				list_7z "$file" file
+				;;
+			*.zip | *.jar | *.war | *.ear | *.apk | *.whl | *.xpi | *.crx | *.cbz | *.vsix | *.ipa | *.aar | *.oxt | *.nupkg | \
+				*.tar | *.tar.* | *.tgz | *.tbz | *.tbz2 | *.txz | *.tzst | *.tlz | *.tlz4 | \
+				*.gz | *.xz | *.zst | *.lz4 | *.bz | *.bz2 | *.rar | *.cbr | \
+				*.7z | *.cab | *.deb | *.rpm | *.msi | *.dmg | *.wim | *.esd | *.swm | *.arj | *.lha | *.lzh | *.cpio | *.xar | *.pkg | *.squashfs | *.sfs | *.z)
+				list_archive "$file"
+				;;
+			*)
+				mediainfo_fmt "$file"
+				;;
+		esac
+		;;
+	application/x-raw-disk-image | application/x-qemu-disk)
+		list_7z "$file" file
+		;;
+	application/zip | application/x-zip-compressed | application/java-archive | \
+		application/vnd.android.package-archive | application/x-cbz | application/vnd.comicbook+zip | \
+		application/x-xpinstall | application/x-chrome-extension | \
+		application/x-tar | application/x-gtar | application/*-compressed-tar | \
+		application/gzip | application/x-gzip | \
+		application/bzip2 | application/x-bzip | application/x-bzip2 | \
+		application/x-xz | application/zstd | application/x-zstd | application/x-lz4 | \
+		application/x-lzip | application/x-lzma | application/x-lzop | application/x-compress | \
+		application/x-7z-compressed | application/vnd.ms-cab-compressed | \
+		application/vnd.debian.binary-package | application/x-debian-package | \
+		application/x-rpm | application/x-msi | application/x-apple-diskimage | application/x-ms-wim | \
+		application/x-arj | application/x-lha | application/x-lzh-compressed | application/x-cpio | \
+		application/x-xar | application/vnd.squashfs | application/x-archive | \
+		application/vnd.rar | application/x-rar | application/x-rar-compressed | application/x-cbr | application/vnd.comicbook-rar)
+		list_archive "$file"
+		;;
+	application/x-iso9660-image | application/x-cd-image | application/x-udf-image)
+		if command -v iso-info >/dev/null 2>&1; then
+			iso-info -l --no-header -i "$file" 2>/dev/null || list_7z "$file"
+		elif command -v 7z >/dev/null 2>&1; then
+			list_7z "$file"
 		else
-			pdftotext -f 1 -l 5 "$1" -
+			printf 'iso-info not installed\n'
 		fi
 		;;
-	*/epub+zip | */mobi*)
-		if command -v gnome-epub-thumbnailer >/dev/null 2>&1 && can_image; then
-			CACHE="$(cache_path "$1").jpg"
-			[ ! -f "$CACHE" ] && gnome-epub-thumbnailer "$1" "$CACHE"
-			image "$CACHE" "$2" "$3" "$4" "$5" "$1"
+	*opendocument* | application/vnd.sun.xml.writer)
+		if command -v odt2txt >/dev/null 2>&1; then
+			odt2txt --width="$w" "$file"
 		else
-			mediainfo_fmt "$1"
+			printf 'odt2txt not installed\n'
 		fi
-		;;
-	application/*zip | application/*7z* | application/x-rar | application/x-bzip2 | application/x-xz | application/zstd | application/vnd.rar | application/java-archive)
-		listarchive "$1"
-		;;
-	application/x-iso9660-image)
-		iso-info -l --no-header "$1"
-		;;
-	*opendocument*)
-		command -v odt2txt >/dev/null 2>&1 && odt2txt "$1" || echo "odt2txt not installed"
 		;;
 	application/vnd.openxmlformats-officedocument.wordprocessingml.document)
-		command -v docx2txt >/dev/null 2>&1 && docx2txt "$1" - || echo "docx2txt not installed"
-		;;
-	application/pgp-encrypted)
-		gpg --batch --no-tty -d -- "$1" 2>/dev/null
-		;;
-	application/vnd.sqlite3)
-		sqlist "$1"
-		;;
-	application/x-pie-executable | application/x-executable | application/vnd.microsoft.portable-executable | application/x-sharedlib | application/x-mach-binary | application/x-object)
-		file -L "$1" | cut -d: -f2- | tr ',' '\n' | sed 's/^[[:space:]]*//'
-		deps="$(readelf -d "$1" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
-		if [ -n "$deps" ]; then
-			printf '\nDependencies:\n%s\n' "$deps"
+		if command -v docx2txt >/dev/null 2>&1; then
+			docx2txt "$file" -
+		else
+			printf 'docx2txt not installed\n'
 		fi
 		;;
+	application/pgp-encrypted)
+		if command -v gpg >/dev/null 2>&1; then
+			gpg --batch --no-tty -d -- "$file" 2>/dev/null || file -Lb -- "$file"
+		else
+			printf 'gpg not installed\n'
+		fi
+		;;
+	application/vnd.sqlite3 | application/x-sqlite3)
+		if command -v sqlist >/dev/null 2>&1; then
+			sqlist "$file"
+		elif command -v sqlite3 >/dev/null 2>&1; then
+			sqlite3 -readonly "$file" ".tables"
+		else
+			printf 'sqlite3 not installed\n'
+		fi
+		;;
+	application/x-pie-executable | application/x-executable | application/vnd.microsoft.portable-executable | \
+		application/x-dosexec | application/x-sharedlib | application/x-mach-binary | application/x-object | application/x-coredump)
+		info="$(file -L -- "$file")"
+		info="${info#*: }"
+		IFS=, read -ra parts <<<"$info"
+		for part in "${parts[@]}"; do
+			printf '%s\n' "${part#"${part%%[![:space:]]*}"}"
+		done
+		# readelf only applies to ELF binaries (skip PE and Mach-O)
+		case "$mime" in
+			application/x-pie-executable | application/x-executable | application/x-sharedlib | application/x-object | application/x-coredump)
+				if command -v readelf >/dev/null 2>&1; then
+					deps=""
+					while IFS= read -r line; do
+						if [[ $line =~ Shared\ library:\ \[(.*)\] ]]; then
+							deps+="${BASH_REMATCH[1]}"$'\n'
+						fi
+					done < <(readelf -d -- "$file" 2>/dev/null)
+					[[ -n $deps ]] && printf '\nDependencies:\n%s' "$deps"
+				fi
+				;;
+		esac
+		;;
 	font/* | application/font-* | application/x-font-* | application/vnd.ms-opentype)
-		fc-scan -b "$1"
+		if command -v fc-scan >/dev/null 2>&1; then
+			fc-scan --brief -- "$file"
+		else
+			file -Lb -- "$file"
+		fi
+		;;
+	inode/symlink)
+		file -Lb -- "$file"
 		;;
 	inode/x-empty) ;;
 	*)

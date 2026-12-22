@@ -1,6 +1,7 @@
---- dms-qml/Services/NiriService.qml	2026-10-20 19:21:27.000000000 +0000
-+++ dms/Services/NiriService.qml	2026-10-28 15:51:20.215963058 +0000
-@@ -895,6 +895,16 @@
+# tested on dms v2.2.1
+--- dms-qml/Services/NiriService.qml	2026-12-18 19:51:43.000000000 +0000
++++ dms/Services/NiriService.qml	2026-12-22 16:43:31.728993857 +0000
+@@ -972,6 +972,16 @@
          });
      }
  
@@ -17,9 +18,31 @@
      function powerOffMonitors() {
          return send({
              "Action": {
---- dms-qml/Modules/DBar/Widgets/WorkspaceSwitcher.qml	2026-10-20 19:21:27.000000000 +0000
-+++ dms/Modules/DBar/Widgets/WorkspaceSwitcher.qml	2026-10-28 15:51:35.869997108 +0000
-@@ -621,7 +621,7 @@
+--- dms-qml/Services/CompositorService.qml	2026-12-18 19:51:43.000000000 +0000
++++ dms/Services/CompositorService.qml	2026-12-22 16:43:31.729993859 +0000
+@@ -2311,6 +2311,19 @@
+         }
+     }
+ 
++    function closeWindow(windowId) {
++        switch (compositor) {
++        case "hyprland":
++            HyprlandService.closeWindow(windowId);
++            return true;
++        case "niri":
++            NiriService.closeWindow(windowId);
++            return true;
++        default:
++            return false;
++        }
++    }
++
+     function moveWorkspace(record, target) {
+         switch (compositor) {
+         case "niri":
+--- dms-qml/Modules/DBar/Widgets/WorkspaceSwitcher.qml	2026-12-18 19:51:43.000000000 +0000
++++ dms/Modules/DBar/Widgets/WorkspaceSwitcher.qml	2026-12-22 16:43:31.731993864 +0000
+@@ -1054,7 +1054,7 @@
                      hoverEnabled: !isPlaceholder
                      cursorShape: isPlaceholder ? Qt.ArrowCursor : (dragHandler.dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor)
                      enabled: !isPlaceholder
@@ -28,7 +51,7 @@
  
                      property bool mousePressed: false
  
-@@ -695,6 +695,8 @@
+@@ -1128,6 +1128,8 @@
                          } else if (mouse.button === Qt.RightButton) {
                              CompositorService.workspaceSecondaryAction(record, root.effectiveScreenName);
                              root.toggleHyprlandOverview();
@@ -37,18 +60,17 @@
                          }
                      }
                  }
-@@ -739,6 +741,14 @@
+@@ -1169,6 +1171,13 @@
                      return CompositorService.focusWindow(winId);
                  }
  
 +                function closeWindowAt(x, y) {
 +                    const winId = delegateRoot.windowIdAt(x, y);
-+                    if (!winId || !CompositorService.isNiri)
++                    if (!winId)
 +                        return false;
-+                    NiriService.closeWindow(winId);
-+                    return true;
++                    return CompositorService.closeWindow(winId);
 +                }
 +
-                 width: root.isVertical ? root.widgetThickness : visualWidth
-                 height: root.isVertical ? visualHeight : root.widgetThickness
+                 property bool collapsed: false
+                 property bool snapping: false
  
