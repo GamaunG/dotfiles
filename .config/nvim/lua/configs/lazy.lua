@@ -13,6 +13,7 @@ return {
 
 	performance = {
 		rtp = {
+			paths = vim.env.TERMUX__PREFIX and { vim.env.TERMUX__PREFIX .. "/share/tree-sitter" } or {},
 			disabled_plugins = {
 				"2html_plugin",
 				"tohtml",
@@ -24,11 +25,9 @@ return {
 				"netrwPlugin",
 				"netrwSettings",
 				"netrwFileHandlers",
-				"matchit",
 				"tar",
 				"tarPlugin",
 				"rrhelper",
-				"spellfile_plugin",
 				"vimball",
 				"vimballPlugin",
 				"zip",
